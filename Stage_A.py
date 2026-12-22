@@ -3,17 +3,24 @@
 SVU — MSAI | Course: WVS — Intelligent Vision Systems (S26)
 Stage A: Dataset Selection, Leak-Free Splits, Team Contract & Documentation
 Dataset: EuroSAT (RGB) — 10 LULC classes, 64x64 Sentinel-2 patches
-File   : stage_a_eurosat_setup.py  (جاهز للتشغيل كملف واحد أو نسخ كل خلية إلى Colab)
+File   : stage_a_eurosat_setup.py
 ===============================================================================
 """
 
-# %% [Cell 1] إعداد البيئة، ربط Drive الاختياري، تثبيت البذور، وملخص النظام
+# %% [Cell 1] Environment Setup, Optional Drive Mount, Fixed Seeds & Summary
 # =============================================================================
-# الخلية 1: إعداد البيئة، البذور العشوائية (Fixed Seeds)، وملخص النظام والمكتبات
+# Cell 1: Environment Setup, Fixed Random Seeds, and Package/Hardware Summary
 # -----------------------------------------------------------------------------
-# ملاحظة للفريق:
-#   - اضبط USE_DRIVE = True لاستخدام المجلد المشترك (بعد إضافة اختصاره إلى My Drive).
-#   - اضبط USE_DRIVE = False عند تشغيل الدفتر خارج Drive الفريق (مثل بيئة المصحّح).
+# Usage guide:
+#   - Team members (shared Drive):
+#       USE_DRIVE = True, ALLOW_CREATE_SPLITS = False,
+#       EXPECTED_SPLITS_SHA256 = "<official hash>"
+#   - One-time refresh after updating plots/docs (Team Lead only):
+#       Set FORCE_REGENERATE_FIGURES = True and FORCE_REGENERATE_DOCS = True,
+#       run once, inspect the outputs, then switch both back to False.
+#   - Independent reproduction / grader (no shared Drive):
+#       USE_DRIVE = False, ALLOW_CREATE_SPLITS = True,
+#       EXPECTED_SPLITS_SHA256 = None
 # =============================================================================
 
 import os
@@ -43,25 +50,26 @@ import cv2
 from sklearn.model_selection import train_test_split
 
 # -------------------------
-# إعدادات التحكم الرئيسية
+# Master Control Flags
 # -------------------------
 SEED = 42
-USE_DRIVE = True  # غيّرها إلى False للتشغيل المحلي / بيئة المصحّح
+USE_DRIVE = True                   # Set False for standalone / grader runs
+ALLOW_CREATE_SPLITS = False        # False = stop if splits.csv is missing on Drive
+EXPECTED_TOTAL_IMAGES = 27000      # Expected raw image count in EuroSAT (RGB)
 
-# اسم المجلد المشترك داخل My Drive (يجب أن يطابق اسم الاختصار عند جميع الأعضاء)
+# Shared folder name inside "My Drive" (must match the shortcut name)
 SHARED_DRIVE_FOLDER_NAME = "WVS_S26_IVS_EuroSAT"
 
-# (اختياري للزملاء) الصق هنا بصمة SHA-256 الرسمية لملف splits.csv من dataset_docs.txt
-# اتركها None عند أول تشغيل (قائد الفريق أو المصحّح)
-# EXPECTED_SPLITS_SHA256 = None
+# Official SHA-256 checksum of splits.csv (set to None only when creating fresh splits)
 EXPECTED_SPLITS_SHA256 = "d5b894112f4209113f450a99ec56381de7cf5cf062cfadb6aaef21fc119b4c5e"
-# إعدادات الحماية من الكتابة الفوقية على المجلد المشترك
-FORCE_REGENERATE_FIGURES = False   # اتركها False كي لا يكتب الزملاء فوق الرسوم الرسمية
-FORCE_REGENERATE_DOCS = False      # اتركها False كي لا يكتب الزملاء فوق dataset_docs.txt
-RUN_FULL_AUDIT_ON_LOAD = False     # False = إقلاع سريع للزملاء عند وجود splits.csv معتمد
+
+# Overwrite protection flags (leave False during normal team runs)
+FORCE_REGENERATE_FIGURES = False   # Flip to True once to rebuild fig1 & fig2, then revert
+FORCE_REGENERATE_DOCS = False      # Flip to True once to rebuild dataset_docs.txt, then revert
+RUN_FULL_AUDIT_ON_LOAD = False     # True = also re-hash all 27k images on load (slower)
 
 # -------------------------
-# 1) تثبيت البذور العشوائية لضمان إعادة الإنتاج (Reproducibility)
+# 1) Fix Random Seeds for Reproducibility
 # -------------------------
 def seed_everything(seed: int = 42):
     random.seed(seed)
@@ -75,7 +83,7 @@ def seed_everything(seed: int = 42):
 seed_everything(SEED)
 
 # -------------------------
-# 2) إعداد المسارات (العقد المشترك على Drive، والبيانات محلياً لسرعة القراءة)
+# 2) Configure Paths (Shared Contract on Drive, Unpacked Data Locally)
 # -------------------------
 IN_COLAB = Path("/content").exists()
 
@@ -84,7 +92,14 @@ if USE_DRIVE and IN_COLAB:
     if not Path("/content/drive/MyDrive").exists():
         drive.mount("/content/drive")
     BASE_DIR = Path("/content/drive/MyDrive") / SHARED_DRIVE_FOLDER_NAME
-    DATA_DIR = Path("/content/data")  # البيانات المفكوكة دائماً محلياً على قرص Colab
+    # Prevent silently creating an empty folder if a teammate forgot the shortcut
+    if not ALLOW_CREATE_SPLITS and not BASE_DIR.exists():
+        raise FileNotFoundError(
+            f"Shared Drive folder not found at: {BASE_DIR}\n"
+            f"Add a shortcut of '{SHARED_DRIVE_FOLDER_NAME}' to 'My Drive' "
+            "or update SHARED_DRIVE_FOLDER_NAME."
+        )
+    DATA_DIR = Path("/content/data")  # Always keep unpacked images on fast local disk
 else:
     if USE_DRIVE and not IN_COLAB:
         print("[INFO] Not running inside Colab; falling back to local project folder.")
@@ -92,12 +107,23 @@ else:
     DATA_DIR = BASE_DIR / "local_data"
 
 ARTIFACTS_DIR = BASE_DIR / "artifacts"
-SHARED_DATA_DIR = BASE_DIR / "data"  # لتخزين نسخة واحدة فقط من EuroSAT_RGB.zip على Drive
+SHARED_DATA_DIR = BASE_DIR / "data"  # Holds a single shared copy of EuroSAT_RGB.zip
 
-for d in [BASE_DIR, DATA_DIR, ARTIFACTS_DIR, SHARED_DATA_DIR]:
-    d.mkdir(parents=True, exist_ok=True)
+if not ALLOW_CREATE_SPLITS and USE_DRIVE and IN_COLAB:
+    # Ensure existing shared directories are present without masking missing contracts
+    if not ARTIFACTS_DIR.exists():
+        raise FileNotFoundError(
+            f"Expected artifacts folder not found at: {ARTIFACTS_DIR}\n"
+            "Verify that you mounted the right Google account and shared folder shortcut."
+        )
+else:
+    for d in [BASE_DIR, DATA_DIR, ARTIFACTS_DIR, SHARED_DATA_DIR]:
+        d.mkdir(parents=True, exist_ok=True)
 
-# (اختياري) إنشاء مجلدات فرعية لمنع تعارض ملفات الأعضاء داخل artifacts/
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+SHARED_DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+# Create isolated subfolders per task/member to avoid accidental overwrites
 SUBFOLDERS = ["preprocessing", "pca", "svm", "cnn_custom", "cnn_transfer", "error_analysis"]
 for sf in SUBFOLDERS:
     (ARTIFACTS_DIR / sf).mkdir(parents=True, exist_ok=True)
@@ -107,7 +133,7 @@ print(f"DATA_DIR      : {DATA_DIR}  (local fast storage)")
 print(f"ARTIFACTS_DIR : {ARTIFACTS_DIR}")
 
 # -------------------------
-# 3) ملخص البيئة والمكتبات (مطلوب في Attachment 2)
+# 3) Environment & Package Summary (Required for Attachment 2)
 # -------------------------
 def get_ram_gb():
     try:
@@ -130,6 +156,7 @@ env_info = {
     "gpu_name": device_name,
     "random_seed": SEED,
     "use_drive": USE_DRIVE,
+    "allow_create_splits": ALLOW_CREATE_SPLITS,
     "packages": {
         "torch": torch.__version__,
         "torchvision": torchvision.__version__,
@@ -154,20 +181,20 @@ if not env_json_path.exists() or not USE_DRIVE:
     print(f"Saved environment summary to: {env_json_path}")
 
 
-# %% [Cell 2] جلب EuroSAT (RGB) والتحقق من Checksums وفك الضغط محلياً
+# %% [Cell 2] Fetch EuroSAT (RGB), Verify Checksums & Extract Locally
 # =============================================================================
-# الخلية 2: تحميل أو نسخ الأرشيف الرسمي EuroSAT (RGB) + التحقق من MD5 وSHA-256
+# Cell 2: Download or Copy Official EuroSAT (RGB) Archive & Verify Checksums
 # -----------------------------------------------------------------------------
-# منطق الجلب الذكي:
-#   1) إن كان الأرشيف موجوداً محلياً وسليماً (MD5 مطابق) -> يُستخدم مباشرة.
-#   2) وإلا، إن وُجدت نسخة في Drive المشترك -> تُنسخ محلياً (أسرع ولا تستهلك إنترنت خارجي).
-#   3) وإلا -> يُحمَّل مباشرة من Zenodo (بديل موثوق يعمل عند الجميع بما فيهم المصحّح).
-#   4) عند وجود USE_DRIVE=True، تُحفَظ نسخة واحدة في Drive/data للزملاء إن لم تكن موجودة.
+# Retrieval priority:
+#   1) Reuse local archive if present and MD5 matches Zenodo.
+#   2) Otherwise, copy master archive from shared Drive (fast, offline-friendly).
+#   3) Otherwise, download directly from Zenodo (works for standalone/grader runs).
+#   4) When USE_DRIVE=True, store one master copy in Drive/data if missing.
 # =============================================================================
 
 DATASET_NAME = "EuroSAT (RGB)"
 ZENODO_URL = "https://zenodo.org/records/7711810/files/EuroSAT_RGB.zip?download=1"
-EXPECTED_MD5 = "f46e308c4d50d4bf32fedad2d3d62f3b"  # البصمة الرسمية على Zenodo
+EXPECTED_MD5 = "f46e308c4d50d4bf32fedad2d3d62f3b"  # Official Zenodo MD5 checksum
 
 ZIP_LOCAL = DATA_DIR / "EuroSAT_RGB.zip"
 ZIP_SHARED = SHARED_DATA_DIR / "EuroSAT_RGB.zip"
@@ -187,7 +214,7 @@ def download_file(url: str, dst: Path):
         print("wget not found; downloading via urllib...")
         urllib.request.urlretrieve(url, str(dst))
 
-# 1) التأكد من وجود الأرشيف المحلي وسلامته قبل فك الضغط
+# 1) Ensure a valid local archive exists before extraction
 need_fetch = True
 if ZIP_LOCAL.exists():
     print(f"Found local archive: {ZIP_LOCAL}. Verifying MD5...")
@@ -206,7 +233,7 @@ if need_fetch:
         print(f"Downloading {DATASET_NAME} from Zenodo...")
         download_file(ZENODO_URL, ZIP_LOCAL)
 
-# 2) التحقق النهائي من MD5 وحساب SHA-256 وحجم الملف
+# 2) Verify final MD5, compute SHA-256, and report archive size
 archive_size_mb = ZIP_LOCAL.stat().st_size / (1024 * 1024)
 actual_md5 = compute_file_hash(ZIP_LOCAL, "md5")
 actual_sha256 = compute_file_hash(ZIP_LOCAL, "sha256")
@@ -221,16 +248,15 @@ print(f"SHA-256      : {actual_sha256}")
 assert actual_md5 == EXPECTED_MD5, "MD5 mismatch! Archive is corrupted."
 print("Archive checksum check PASSED.")
 
-# حفظ نسخة واحدة فقط في Drive المشترك لمشاركة الفريق (عند أول تشغيل)
+# Save a single master copy to shared Drive if it does not exist yet
 if USE_DRIVE and not ZIP_SHARED.exists():
     print(f"\nSaving master archive copy to shared Drive: {ZIP_SHARED}")
     shutil.copy2(ZIP_LOCAL, ZIP_SHARED)
     print("Master archive saved to shared Drive.")
 
-# 3) فك الضغط محلياً (وليس على Drive!)
+# 3) Extract archive onto fast local disk (never extract 27k JPEGs onto Drive FUSE)
 def find_class_root(root: Path) -> Path:
-    candidates = [root, *root.rglob("*")]
-    for p in candidates:
+    for p in [root, *root.rglob("*")]:
         if p.is_dir():
             subdirs = [d for d in p.iterdir() if d.is_dir()]
             if len(subdirs) == 10 and (p / "AnnualCrop").is_dir():
@@ -254,15 +280,17 @@ print(f"Detected class root : {CLASS_ROOT}")
 print(f"Classes ({len(CLASS_NAMES)})      : {CLASS_NAMES}")
 
 
-# %% [Cell 3] عقد التقسيم الطبقي الخالي من التسريب (إنشاء مرة واحدة أو تحميل وتحقق)
+# %% [Cell 3] Integrity Audit & Leak-Free Stratified Splits (Contract Safeguard)
 # =============================================================================
-# الخلية 3: فحص البيانات + التقسيم الطبقي (70/15/15) + اختبارات عدم التسريب
+# Cell 3: Image Count Check, Corruption Verification & Stratified 70/15/15 Split
 # -----------------------------------------------------------------------------
-# منطق العقد المشترك (Single Source of Truth):
-#   - إن لم يوجد splits.csv بعد: ينشئه (قائد الفريق أو المصحّح)، يفحص كل الصور،
-#     يزيل التكرار المطابق SHA-256، يقسّم 70/15/15، ويحفظه بدون abs_path.
-#   - إن كان splits.csv موجوداً: يحمّله (الزملاء)، يتحقق من بصمته SHA-256،
-#     ويعيد بناء abs_path في الذاكرة فقط دون تعديل الملف المحفوظ أبداً.
+# Single-source-of-truth contract logic:
+#   - If splits.csv exists: load it, verify SHA-256, verify zero leakage,
+#     confirm exact 27,000 raw image count, and run real PIL corruption checks.
+#   - If splits.csv is missing:
+#       * When ALLOW_CREATE_SPLITS=False -> STOP immediately (never invent a new split!).
+#       * When ALLOW_CREATE_SPLITS=True  -> run full audit, deduplicate, split 70/15/15,
+#         verify zero leakage, and export portable splits.csv (no abs_path).
 # =============================================================================
 
 SPLITS_CSV = ARTIFACTS_DIR / "splits.csv"
@@ -272,6 +300,27 @@ TRAIN_RATIO = 0.70
 VAL_RATIO = 0.15
 TEST_RATIO = 0.15
 assert abs((TRAIN_RATIO + VAL_RATIO + TEST_RATIO) - 1.0) < 1e-9
+
+def list_all_image_paths(class_root: Path, class_names: list) -> list:
+    return sorted(
+        [
+            p
+            for cls in class_names
+            for p in (class_root / cls).iterdir()
+            if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
+        ]
+    )
+
+def verify_images_integrity(image_paths: list) -> list:
+    """Actually open and verify every image file with Pillow (catches corrupted files)."""
+    corrupted = []
+    for img_path in tqdm(image_paths, desc="Verifying image integrity"):
+        try:
+            with Image.open(img_path) as img:
+                img.verify()
+        except Exception as e:
+            corrupted.append((str(img_path), str(e)))
+    return corrupted
 
 def verify_zero_leakage(df_check: pd.DataFrame):
     tr = df_check[df_check["split"] == "train"]
@@ -300,28 +349,21 @@ def verify_zero_leakage(df_check: pd.DataFrame):
     assert (df_check["split"] == "unassigned").sum() == 0, "Unassigned samples exist!"
     return id_ov, path_ov, hash_ov
 
-def run_full_image_audit(class_root: Path, class_names: list, class_to_idx: dict):
-    image_paths = sorted(
-        [
-            p
-            for cls in class_names
-            for p in (class_root / cls).iterdir()
-            if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
-        ]
-    )
+def run_full_image_audit(image_paths: list, class_root: Path, class_to_idx: dict):
+    """Full audit: verifies integrity, resolution, color mode, and SHA-256 hash."""
     records = []
     corrupted = []
-    for idx, img_path in enumerate(tqdm(image_paths, desc="Auditing images")):
+    for idx, img_path in enumerate(tqdm(image_paths, desc="Auditing images (integrity + SHA-256)")):
         try:
             with Image.open(img_path) as img:
                 width, height = img.size
                 mode = img.mode
-                img.verify()  # كشف الملفات التالفة
+                img.verify()
             img_sha256 = compute_file_hash(img_path, "sha256", chunk_size=65536)
             cls_name = img_path.parent.name
             records.append({
                 "image_id": idx,
-                "rel_path": img_path.relative_to(class_root).as_posix(),  # مسار محمول بصيغة /
+                "rel_path": img_path.relative_to(class_root).as_posix(),  # Portable POSIX path
                 "class_name": cls_name,
                 "label": class_to_idx[cls_name],
                 "width": width,
@@ -333,24 +375,43 @@ def run_full_image_audit(class_root: Path, class_names: list, class_to_idx: dict
             corrupted.append((str(img_path), str(e)))
     return pd.DataFrame(records), corrupted
 
+# Always count raw extracted images and verify all 27,000 files are present
+all_raw_paths = list_all_image_paths(CLASS_ROOT, CLASS_NAMES)
+n_raw_images = len(all_raw_paths)
+print(f"\nRaw images found on disk: {n_raw_images} (expected: {EXPECTED_TOTAL_IMAGES})")
+assert n_raw_images == EXPECTED_TOTAL_IMAGES, (
+    f"Incomplete dataset! Found {n_raw_images} images, expected exactly {EXPECTED_TOTAL_IMAGES}."
+)
+
 # ---------------------------------------------------------
-# الفرع (أ): إنشاء عقد التقسيم لأول مرة (قائد الفريق أو المصحّح)
+# Branch A: Create a brand-new splits.csv (only when explicitly allowed)
 # ---------------------------------------------------------
 if not SPLITS_CSV.exists():
-    print("\n[MODE: CREATE CONTRACT] splits.csv not found. Running full audit & splitting...")
-    df_raw, corrupted_files = run_full_image_audit(CLASS_ROOT, CLASS_NAMES, CLASS_TO_IDX)
-    n_raw_images = len(df_raw)
+    if not ALLOW_CREATE_SPLITS:
+        raise FileNotFoundError(
+            f"STOPPED: Official split manifest not found at: {SPLITS_CSV}\n"
+            "ALLOW_CREATE_SPLITS is False to prevent creating an unauthorized split.\n"
+            "Check your Google Drive shortcut/account, or set ALLOW_CREATE_SPLITS = True "
+            "only if you intend to recreate splits independently."
+        )
+
+    print("\n[MODE: CREATE CONTRACT] splits.csv not found and ALLOW_CREATE_SPLITS=True.")
+    df_raw, corrupted_files = run_full_image_audit(all_raw_paths, CLASS_ROOT, CLASS_TO_IDX)
     n_corrupted = len(corrupted_files)
 
     print("\n" + "=" * 65)
     print("DATASET AUDIT SUMMARY")
     print("=" * 65)
-    print(f"Total valid images   : {n_raw_images}")
+    print(f"Total raw images     : {n_raw_images}")
+    print(f"Valid readable images: {len(df_raw)}")
     print(f"Corrupted images     : {n_corrupted}")
+    if n_corrupted > 0:
+        print(f"Sample corrupted     : {corrupted_files[:5]}")
+        raise RuntimeError(f"Found {n_corrupted} corrupted image(s). Inspect before splitting.")
     print(f"Unique resolutions   : {df_raw[['width', 'height']].drop_duplicates().values.tolist()}")
     print(f"Unique color modes   : {df_raw['mode'].unique().tolist()}")
 
-    # إزالة الصور المتطابقة تماماً (Exact SHA-256 Duplicates) قبل التقسيم
+    # Remove exact SHA-256 duplicates before splitting to prevent content leakage
     n_exact_dups = int(df_raw["sha256"].duplicated().sum())
     if n_exact_dups > 0:
         label_conflicts = df_raw.groupby("sha256")["class_name"].nunique()
@@ -363,7 +424,7 @@ if not SPLITS_CSV.exists():
         print("Exact duplicate hash : 0 (no exact duplicates found)")
         df_clean = df_raw.reset_index(drop=True).copy()
 
-    # تقسيم طبقي من مرحلتين: 70% Train / 15% Validation / 15% Test
+    # Two-stage stratified split: 70% Train / 15% Validation / 15% Test
     train_idx, temp_idx = train_test_split(
         df_clean.index,
         test_size=(VAL_RATIO + TEST_RATIO),
@@ -382,10 +443,10 @@ if not SPLITS_CSV.exists():
     df_clean.loc[val_idx, "split"] = "val"
     df_clean.loc[test_idx, "split"] = "test"
 
-    # التحقق الصارم من عدم وجود تسريب قبل الحفظ
+    # Strict zero-leakage check before exporting
     id_ov, path_ov, hash_ov = verify_zero_leakage(df_clean)
 
-    # حفظ العقد المشترك بدون abs_path وبمسارات POSIX موحّدة (/)
+    # Export portable contract without abs_path and with POSIX '/' separators
     export_cols = ["image_id", "rel_path", "class_name", "label", "width", "height", "mode", "sha256", "split"]
     df_export = df_clean[export_cols].copy()
     df_export["rel_path"] = df_export["rel_path"].str.replace("\\", "/", regex=False)
@@ -393,11 +454,11 @@ if not SPLITS_CSV.exists():
 
     splits_csv_sha256 = compute_file_hash(SPLITS_CSV, "sha256")
     print(f"\nSaved portable splits manifest (no abs_path): {SPLITS_CSV}")
-    print(f"OFFICIAL splits.csv SHA-256 (copy this to EXPECTED_SPLITS_SHA256 for teammates):")
+    print("OFFICIAL splits.csv SHA-256 (copy this to EXPECTED_SPLITS_SHA256 for teammates):")
     print(f"  >>> {splits_csv_sha256} <<<")
 
 # ---------------------------------------------------------
-# الفرع (ب): تحميل العقد المشترك والتحقق من بصمته (الزملاء)
+# Branch B: Load and verify the existing team contract
 # ---------------------------------------------------------
 else:
     print(f"\n[MODE: LOAD CONTRACT] Loading existing manifest: {SPLITS_CSV}")
@@ -412,36 +473,34 @@ else:
         )
         print("Contract SHA-256 verification PASSED.")
     else:
-        print("[NOTE] EXPECTED_SPLITS_SHA256 is None; paste official hash from dataset_docs.txt for strict check.")
+        print("[NOTE] EXPECTED_SPLITS_SHA256 is None; paste the official hash for strict verification.")
 
     df_clean = pd.read_csv(SPLITS_CSV)
-    # ضمان عدم وجود abs_path قديم مخزّن بالخطأ
     if "abs_path" in df_clean.columns:
         df_clean = df_clean.drop(columns=["abs_path"])
 
-    # التحقق الصارم من عدم وجود تسريب حتى عند التحميل
+    # Verify zero leakage across loaded splits
     id_ov, path_ov, hash_ov = verify_zero_leakage(df_clean)
 
+    # Always run genuine image corruption verification (never hardcode n_corrupted = 0)
     if RUN_FULL_AUDIT_ON_LOAD:
-        df_raw, corrupted_files = run_full_image_audit(CLASS_ROOT, CLASS_NAMES, CLASS_TO_IDX)
-        n_raw_images = len(df_raw)
+        df_raw, corrupted_files = run_full_image_audit(all_raw_paths, CLASS_ROOT, CLASS_TO_IDX)
         n_corrupted = len(corrupted_files)
         n_exact_dups = int(df_raw["sha256"].duplicated().sum())
     else:
-        # قيم موثّقة تلقائياً من الأرشيف القياسي دون إعادة فحص 27,000 بصمة
-        n_raw_images = sum(
-            1 for cls in CLASS_NAMES for p in (CLASS_ROOT / cls).iterdir()
-            if p.suffix.lower() in {".jpg", ".jpeg", ".png"}
-        )
-        n_corrupted = 0
+        corrupted_files = verify_images_integrity(all_raw_paths)
+        n_corrupted = len(corrupted_files)
         n_exact_dups = n_raw_images - len(df_clean)
 
-# ---------------------------------------------------------
-# إعادة بناء المسار المحلي abs_path في الذاكرة فقط (لكي تعمل DataLoaders وPIL مباشرةً)
-# ---------------------------------------------------------
+    print(f"Verified image corruption count: {n_corrupted} / {n_raw_images} checked")
+    if n_corrupted > 0:
+        print(f"Sample corrupted files: {corrupted_files[:5]}")
+        raise RuntimeError(f"Found {n_corrupted} corrupted image(s) on local disk!")
+
+# Reconstruct local abs_path in memory only (never written back to splits.csv)
 df_clean["abs_path"] = df_clean["rel_path"].apply(lambda r: str(CLASS_ROOT / r))
 
-# التحقق من وجود أول/آخر عينة وعينة عشوائية محلياً (وفحص كامل سريع للمسارات)
+# Confirm every path referenced by splits.csv exists locally
 missing_files = [p for p in df_clean["abs_path"] if not os.path.exists(p)]
 assert len(missing_files) == 0, f"Missing {len(missing_files)} image files locally! Sample: {missing_files[:3]}"
 
@@ -449,12 +508,12 @@ train_df = df_clean[df_clean["split"] == "train"].reset_index(drop=True)
 val_df   = df_clean[df_clean["split"] == "val"].reset_index(drop=True)
 test_df  = df_clean[df_clean["split"] == "test"].reset_index(drop=True)
 
-# جدول توزيع الفئات عبر التقسيمات
+# Per-class distribution table across splits
 split_table = pd.crosstab(df_clean["class_name"], df_clean["split"])[["train", "val", "test"]]
 split_table["total"] = split_table.sum(axis=1)
 split_table["train_%"] = (split_table["train"] / split_table["total"] * 100).round(2)
 
-if not SPLIT_DIST_CSV.exists():
+if FORCE_REGENERATE_DOCS or not SPLIT_DIST_CSV.exists():
     split_table.to_csv(SPLIT_DIST_CSV)
 
 print("\n" + "=" * 65)
@@ -468,19 +527,23 @@ print(
 print(f"Index overlaps  (T∩V, T∩Te, V∩Te): {id_ov}")
 print(f"Path overlaps   (T∩V, T∩Te, V∩Te): {path_ov}")
 print(f"SHA256 overlaps (T∩V, T∩Te, V∩Te): {hash_ov}")
+print(f"Corrupted images verified        : {n_corrupted}")
 print("\nPer-class split distribution:")
 print(split_table)
 
 
-# %% [Cell 4] توليد المخرجات البصرية عالية الدقة (للورقة البحثية بصيغة IEEE)
+# %% [Cell 4] Export High-Resolution Visual Artifacts (IEEE-Ready Figures)
 # =============================================================================
-# الخلية 4: شبكة صور نموذجية (من التدريب فقط) + مخطط توزيع الفئات (Stacked Bar)
+# Cell 4: Representative Training Sample Grid & Class Distribution Stacked Bar
+# -----------------------------------------------------------------------------
+# Note: The legend in fig2 is placed OUTSIDE the axes (centered above the bars,
+# below the title) so it never overlaps "River" or "SeaLake".
 # =============================================================================
 
 sample_grid_path = ARTIFACTS_DIR / "fig1_eurosat_sample_grid.png"
 dist_fig_path = ARTIFACTS_DIR / "fig2_eurosat_class_distribution.png"
 
-# 1) شبكة صور نموذجية (10 فئات × 5 عينات من مجموعة التدريب فقط)
+# 1) Representative sample grid (10 classes x 5 images sampled from train_df only)
 if FORCE_REGENERATE_FIGURES or not sample_grid_path.exists():
     rng = np.random.default_rng(SEED)
     n_cols = 5
@@ -521,9 +584,9 @@ if FORCE_REGENERATE_FIGURES or not sample_grid_path.exists():
 else:
     print(f"Skipped (already exists): {sample_grid_path}")
 
-# 2) مخطط توزيع الفئات عبر التقسيمات الثلاثة
+# 2) Stacked bar chart of class distribution (legend cleanly OUTSIDE the plot area)
 if FORCE_REGENERATE_FIGURES or not dist_fig_path.exists():
-    fig, ax = plt.subplots(figsize=(11, 5.2))
+    fig, ax = plt.subplots(figsize=(11, 5.8))
     plot_df = split_table[["train", "val", "test"]]
     plot_df.plot(
         kind="bar",
@@ -536,24 +599,29 @@ if FORCE_REGENERATE_FIGURES or not dist_fig_path.exists():
     )
 
     for idx, total in enumerate(split_table["total"]):
-        ax.text(idx, total + 55, str(total), ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+        ax.text(idx, total + 60, str(total), ha="center", va="bottom", fontsize=8.5, fontweight="bold")
 
     ax.set_title(
         "EuroSAT (RGB) Class Distribution Across Leak-Free Stratified Splits (70/15/15)",
         fontsize=12,
         fontweight="bold",
-        pad=12,
+        pad=34,
     )
     ax.set_xlabel("Land-Use / Land-Cover Class", fontsize=10.5, fontweight="bold")
     ax.set_ylabel("Number of Images", fontsize=10.5, fontweight="bold")
-    ax.set_ylim(0, split_table["total"].max() * 1.13)
+    ax.set_ylim(0, split_table["total"].max() * 1.12)
+
+    # Legend placed outside above the bars (no overlap with River / SeaLake)
     ax.legend(
-        title="Split",
         labels=["Train (70%)", "Validation (15%)", "Test (15%)"],
+        loc="lower center",
+        bbox_to_anchor=(0.5, 1.015),
+        ncol=3,
         frameon=True,
-        loc="upper right",
+        fontsize=9.5,
     )
     ax.grid(axis="y", linestyle="--", alpha=0.45)
+    ax.set_axisbelow(True)
     plt.xticks(rotation=30, ha="right", fontsize=9.5)
     plt.tight_layout()
 
@@ -565,9 +633,9 @@ else:
     print(f"Skipped (already exists): {dist_fig_path}")
 
 
-# %% [Cell 5] توليد ملف التوثيق المطلوب dataset_docs.txt (Attachment 3)
+# %% [Cell 5] Generate dataset_docs.txt (Attachment 3)
 # =============================================================================
-# الخلية 5: توليد ملف التوثيق الكامل dataset_docs.txt وإحصائياته وبصمات التحقق
+# Cell 5: Generate Dataset & Split Documentation (Attachment 3 — dataset_docs.txt)
 # =============================================================================
 
 docs_path = ARTIFACTS_DIR / "dataset_docs.txt"
@@ -584,10 +652,10 @@ Name            : EuroSAT (RGB version)
 Domain          : Satellite / Remote Sensing (Land Use and Land Cover - LULC)
 Sensor Source   : Copernicus Sentinel-2 (optical bands R, G, B resampled to 10 m GSD)
 Image Specs     : 64 x 64 pixels, 3 channels (RGB), JPEG format
-Total Raw Images: {n_raw_images}
+Total Raw Images: {n_raw_images} (asserted == {EXPECTED_TOTAL_IMAGES})
 Duplicates Rmvd : {n_exact_dups} (exact SHA-256 content deduplication)
 Final Images    : {len(df_clean)}
-Corrupted Files : {n_corrupted}
+Corrupted Files : {n_corrupted} (verified via PIL Image.verify() across all raw files)
 Num Classes     : {len(CLASS_NAMES)}
 Classes         : {', '.join(CLASS_NAMES)}
 
@@ -639,14 +707,18 @@ Per-Class Split Counts:
 
 6. EXACT REPRODUCTION INSTRUCTIONS
 ----------------------------------
-- For team members (Google Drive shared folder):
-  1. Add shortcut of '{SHARED_DRIVE_FOLDER_NAME}' from "Shared with me" to "My Drive".
-  2. Set USE_DRIVE = True and paste EXPECTED_SPLITS_SHA256 = "{splits_csv_sha256}".
-  3. Run Cells 1-3: copies EuroSAT_RGB.zip locally, extracts locally, verifies contract.
-- For independent reproduction / grader (without Drive):
-  1. Set USE_DRIVE = False and EXPECTED_SPLITS_SHA256 = None.
+- For team members (shared Google Drive folder):
+  1. Add a shortcut of '{SHARED_DRIVE_FOLDER_NAME}' from "Shared with me" to "My Drive".
+  2. Set USE_DRIVE = True, ALLOW_CREATE_SPLITS = False, and
+     EXPECTED_SPLITS_SHA256 = "{splits_csv_sha256}".
+  3. Keep FORCE_REGENERATE_FIGURES = False and FORCE_REGENERATE_DOCS = False.
+  4. Run Cells 1-3: copies EuroSAT_RGB.zip locally, extracts locally, verifies all
+     27,000 images (count + integrity), and validates the splits.csv contract.
+- For independent reproduction / grader (without shared Drive):
+  1. Set USE_DRIVE = False, ALLOW_CREATE_SPLITS = True, and EXPECTED_SPLITS_SHA256 = None.
   2. Run Cells 1-5: downloads EuroSAT_RGB.zip from Zenodo, verifies MD5/SHA-256,
-     recreates stratified 70/15/15 splits with SEED={SEED}, exports all figures & docs.
+     audits all 27,000 images, recreates stratified 70/15/15 splits with SEED={SEED},
+     and exports all figures and documentation.
 """
     docs_path.write_text(docs_content, encoding="utf-8")
     print(f"Saved documentation to: {docs_path}")
