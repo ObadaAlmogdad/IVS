@@ -1,13 +1,4 @@
-"""
-===============================================================================
-SVU — MSAI | Course: WVS — Intelligent Vision Systems (S26)
-Stage B: Image Preprocessing, Justification & Ablation Study
-Dataset: EuroSAT (RGB) — 10 LULC classes, 64x64 Sentinel-2 patches
-File   : Stage_B.py
-===============================================================================
-"""
-
-# %% [Stage B - Cell 6] Setup & Preprocessing Functions
+# [Stage B - Cell 6] Setup & Preprocessing Functions
 import time
 
 from sklearn.decomposition import PCA
@@ -97,7 +88,7 @@ print(f"X_val_raw  : {X_val_raw.shape} ({X_val_raw.nbytes / 1024**2:.0f} MB, uin
 print("Test split : NOT loaded in Stage B")
 
 
-# %% [Stage B - Cell 7] Resizing: Resolution & Memory Budget
+# [Stage B - Cell 7] Resizing: Resolution & Memory Budget
 resolution_csv = PREP_DIR / "resolution_budget.csv"
 
 resolution_rows = []
@@ -124,7 +115,7 @@ else:
     print(f"Skipped (already exists): {resolution_csv}")
 
 
-# %% [Stage B - Cell 8] Contrast & Noise: Before/After Comparison
+# [Stage B - Cell 8] Contrast & Noise: Before/After Comparison
 steps_fig_path = PREP_DIR / "fig3_preprocessing_steps.png"
 clahe_fig_path = PREP_DIR / "fig4_clahe_clip_limits.png"
 image_stats_csv = PREP_DIR / "image_statistics.csv"
@@ -240,7 +231,7 @@ else:
     print(f"Skipped (already exists): {clahe_fig_path}")
 
 
-# %% [Stage B - Cell 9] Color vs. Grayscale
+# [Stage B - Cell 9] Color vs. Grayscale
 color_fig_path = PREP_DIR / "fig5_class_mean_colors.png"
 
 train_channel_means = X_train_raw.reshape(len(X_train_raw), -1, 3).mean(axis=1)
@@ -289,7 +280,7 @@ else:
     print(f"Skipped (already exists): {color_fig_path}")
 
 
-# %% [Stage B - Cell 10] Ablation Study (Validation Split)
+# [Stage B - Cell 10] Ablation Study (Validation Split)
 ablation_csv = PREP_DIR / "ablation_results.csv"
 ablation_runs_csv = PREP_DIR / "ablation_runs.csv"
 ablation_fig_path = PREP_DIR / "fig6_preprocessing_ablation.png"
@@ -388,7 +379,7 @@ else:
     print(f"Skipped (already exists): {ablation_fig_path}")
 
 
-# %% [Stage B - Cell 11] Normalization, Augmentation & Saved Config
+# [Stage B - Cell 11] Normalization, Augmentation & Saved Config
 config_path = PREP_DIR / "preprocessing_config.json"
 augment_fig_path = PREP_DIR / "fig7_augmentation_examples.png"
 
