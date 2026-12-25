@@ -1,13 +1,4 @@
-"""
-===============================================================================
-SVU — MSAI | Course: WVS — Intelligent Vision Systems (S26)
-Stage C: Dimensionality Reduction via PCA (Strict Fit-on-Train Protocol)
-Dataset: EuroSAT (RGB) — 10 LULC classes, 64x64 Sentinel-2 patches
-File   : Stage_C.py
-===============================================================================
-"""
-
-# %% [Stage C - Cell 12] Setup, Scaler & PCA (Fit on Train Only)
+# [Stage C - Cell 12] Setup, Scaler & PCA (Fit on Train Only)
 FORCE_REGENERATE_PCA = False
 
 COMPONENTS_KEPT = 500
@@ -89,7 +80,7 @@ print(f"Z_train, Z_val: {Z_train.shape}, {Z_val.shape}")
 print("Test split    : NOT loaded in Stage C")
 
 
-# %% [Stage C - Cell 13] Explained Variance
+# [Stage C - Cell 13] Explained Variance
 variance_csv = PCA_DIR / "explained_variance.csv"
 variance_table_csv = PCA_DIR / "variance_summary.csv"
 variance_fig_path = PCA_DIR / "fig8_explained_variance.png"
@@ -195,7 +186,7 @@ else:
     show_saved_figure(components_fig_path)
 
 
-# %% [Stage C - Cell 14] Reconstruction Error (Validation Split)
+# [Stage C - Cell 14] Reconstruction Error (Validation Split)
 reconstruction_csv = PCA_DIR / "reconstruction_error.csv"
 class_error_csv = PCA_DIR / "reconstruction_by_class.csv"
 reconstruction_fig_path = PCA_DIR / "fig10_reconstruction_error.png"
@@ -316,7 +307,7 @@ else:
     show_saved_figure(reconstruction_fig_path)
 
 
-# %% [Stage C - Cell 15] Visual Reconstruction Artifacts
+# [Stage C - Cell 15] Visual Reconstruction Artifacts
 artifacts_fig_path = PCA_DIR / "fig11_reconstruction_artifacts.png"
 
 K_FIXED, K_90, K_95 = K_CANDIDATES.values()
@@ -372,7 +363,7 @@ else:
     show_saved_figure(artifacts_fig_path)
 
 
-# %% [Stage C - Cell 16] Choosing k (Validation Split)
+# [Stage C - Cell 16] Choosing k (Validation Split)
 selection_runs_csv = PCA_DIR / "k_selection_runs.csv"
 selection_csv = PCA_DIR / "k_selection.csv"
 selection_fig_path = PCA_DIR / "fig12_k_selection.png"
@@ -463,7 +454,7 @@ else:
     show_saved_figure(selection_fig_path)
 
 
-# %% [Stage C - Cell 17] Save PCA Features & Config
+# [Stage C - Cell 17] Save PCA Features & Config
 features_path = PCA_DIR / "pca_features.npz"
 pca_config_path = PCA_DIR / "pca_config.json"
 
