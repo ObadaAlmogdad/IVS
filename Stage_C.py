@@ -3,33 +3,12 @@
 SVU — MSAI | Course: WVS — Intelligent Vision Systems (S26)
 Stage C: Dimensionality Reduction via PCA (Strict Fit-on-Train Protocol)
 Dataset: EuroSAT (RGB) — 10 LULC classes, 64x64 Sentinel-2 patches
-File   : stage_c_pca.py
+File   : Stage_C.py
 ===============================================================================
 """
 
-# #############################################################################
-#                                   STAGE C
-#                       DIMENSIONALITY REDUCTION VIA PCA
-# -----------------------------------------------------------------------------
-#   Cell 12 : Setup, Scaler & PCA (Fit on Train Only)
-#   Cell 13 : Explained Variance
-#   Cell 14 : Reconstruction Error (Validation Split)
-#   Cell 15 : Visual Reconstruction Artifacts
-#   Cell 16 : Choosing k (Validation Split)
-#   Cell 17 : Save PCA Features & Config
-# #############################################################################
-
 # %% [Stage C - Cell 12] Setup, Scaler & PCA (Fit on Train Only)
-# =============================================================================
-# Stage C - Cell 12: Setup, Scaler & PCA (Fit on Train Only)
-# -----------------------------------------------------------------------------
-#   - Run Cells 1-3 and Cell 6 first
-# =============================================================================
-
-# -------------------------
-# Stage C Control Flags
-# -------------------------
-FORCE_REGENERATE_PCA = False  # Set True once to regenerate the outputs
+FORCE_REGENERATE_PCA = False
 
 COMPONENTS_KEPT = 500
 VARIANCE_THRESHOLDS = [0.90, 0.95]
@@ -39,9 +18,6 @@ PCA_DIR = ARTIFACTS_DIR / "pca"
 PCA_DIR.mkdir(parents=True, exist_ok=True)
 pca_model_path = PCA_DIR / "pca_model.npz"
 
-# -------------------------
-# 1) Input Images
-# -------------------------
 with open(ARTIFACTS_DIR / "preprocessing" / "preprocessing_config.json", "r", encoding="utf-8") as f:
     prep_config = json.load(f)
 assert prep_config["splits_csv_sha256"] == splits_csv_sha256, "Stage B contract belongs to a different split!"
@@ -54,9 +30,7 @@ N_FEATURES = int(np.prod(IMAGE_SHAPE))
 def vectorize(images: np.ndarray) -> np.ndarray:
     return images.reshape(len(images), -1).astype(np.float32)
 
-# -------------------------
-# 2) Fit Scaler & PCA on Train
-# -------------------------
+# fit on train only
 if FORCE_REGENERATE_PCA or not pca_model_path.exists():
     t0 = time.perf_counter()
     scaler = StandardScaler(copy=False)
@@ -83,9 +57,6 @@ else:
     assert pca_model["components"].shape == (COMPONENTS_KEPT, N_FEATURES), "Saved PCA has a different size!"
     print(f"Skipped (already exists, verified): {pca_model_path}")
 
-# -------------------------
-# 3) Helper Functions
-# -------------------------
 def pca_transform(images: np.ndarray, batch_size: int = 1000) -> np.ndarray:
     features = []
     for start in range(0, len(images), batch_size):
@@ -104,9 +75,6 @@ def show_saved_figure(path: Path):
         display(im)
     print(f"Skipped (already exists): {path}")
 
-# -------------------------
-# 4) Transform Train & Validation
-# -------------------------
 Z_train = pca_transform(X_train_img)
 Z_val = pca_transform(X_val_img)
 
@@ -122,36 +90,28 @@ print("Test split    : NOT loaded in Stage C")
 
 
 # %% [Stage C - Cell 13] Explained Variance
-# =============================================================================
-# Stage C - Cell 13: Explained Variance
-# =============================================================================
-
 variance_csv = PCA_DIR / "explained_variance.csv"
 variance_table_csv = PCA_DIR / "variance_summary.csv"
 variance_fig_path = PCA_DIR / "fig8_explained_variance.png"
 components_fig_path = PCA_DIR / "fig9_principal_components.png"
 
-# 1) Cumulative variance
 variance_ratio = pca_model["explained_variance_ratio"]
 cumulative_variance = np.cumsum(variance_ratio)
 
 def smallest_k(threshold: float) -> int:
     return int(np.searchsorted(cumulative_variance, threshold) + 1)
 
-# 2) Candidate values of k
 K_CANDIDATES = {f"Fixed budget (k={FIXED_K})": FIXED_K}
 for threshold in VARIANCE_THRESHOLDS:
     K_CANDIDATES[f"{threshold:.0%} variance (k={smallest_k(threshold)})"] = smallest_k(threshold)
 assert max(K_CANDIDATES.values()) <= COMPONENTS_KEPT, "Increase COMPONENTS_KEPT!"
 
-# 3) Variance captured on validation
 X_val_energy = sum(
     float((((vectorize(X_val_img[i:i + 1000]) - pca_model["scaler_mean"]) / pca_model["scaler_scale"]) ** 2).sum())
     for i in range(0, len(X_val_img), 1000)
 )
 val_captured = np.cumsum((Z_val.astype(np.float64) ** 2).sum(axis=0)) / X_val_energy
 
-# 4) Summary table
 variance_rows = []
 for k in sorted({1, 2, 3, 10, *K_CANDIDATES.values(), COMPONENTS_KEPT, smallest_k(0.99)}):
     variance_rows.append({
@@ -168,7 +128,6 @@ print("=" * 65)
 print(variance_table.to_string(index=False))
 print(f"\nCandidates for k: {K_CANDIDATES}")
 
-# 5) Save tables
 if FORCE_REGENERATE_PCA or not variance_table_csv.exists():
     variance_table.to_csv(variance_table_csv, index=False)
     pd.DataFrame({
@@ -184,7 +143,7 @@ else:
 
 CANDIDATE_COLORS = dict(zip(K_CANDIDATES, ["#2ca02c", "#ff7f0e", "#d62728"]))
 
-# 6) Figure 8: explained variance
+# Figure 8
 if FORCE_REGENERATE_PCA or not variance_fig_path.exists():
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     component_no = np.arange(1, len(variance_ratio) + 1)
@@ -216,7 +175,7 @@ if FORCE_REGENERATE_PCA or not variance_fig_path.exists():
 else:
     show_saved_figure(variance_fig_path)
 
-# 7) Figure 9: principal components
+# Figure 9
 if FORCE_REGENERATE_PCA or not components_fig_path.exists():
     shown = [1, 2, 3, 4, 5, 6, 10, 20, 50, 100, 200, COMPONENTS_KEPT]
     fig, axes = plt.subplots(2, 6, figsize=(11, 4.4))
@@ -237,18 +196,13 @@ else:
 
 
 # %% [Stage C - Cell 14] Reconstruction Error (Validation Split)
-# =============================================================================
-# Stage C - Cell 14: Reconstruction Error (Validation Split)
-# =============================================================================
-
 reconstruction_csv = PCA_DIR / "reconstruction_error.csv"
 class_error_csv = PCA_DIR / "reconstruction_by_class.csv"
 reconstruction_fig_path = PCA_DIR / "fig10_reconstruction_error.png"
 
-# 1) Values of k
 RECON_K = sorted({0, 10, 25, 100, 250, COMPONENTS_KEPT, *K_CANDIDATES.values()})
 
-# 2) Spatial-frequency bands
+# cycles per image
 FREQ_BANDS = {"1-4": (0.5, 4.5), "5-10": (4.5, 10.5), "11-20": (10.5, 20.5), "above 20": (20.5, 99)}
 freq = np.fft.fftfreq(IMAGE_SIZE) * IMAGE_SIZE
 freq_radius = np.hypot(freq[:, None], freq[None, :])
@@ -268,7 +222,6 @@ def band_energy(gray: np.ndarray) -> np.ndarray:
     power = (np.abs(np.fft.fft2(pattern)) ** 2).sum(axis=0)
     return np.array([power[(freq_radius >= low) & (freq_radius < high)].sum() for low, high in FREQ_BANDS.values()])
 
-# 3) Compare original & reconstruction
 def measure_reconstruction(images: np.ndarray, features: np.ndarray, k: int, batch_size: int = 450) -> dict:
     mse, edges_original, edges_kept = [], [], []
     energy_original, energy_lost = np.zeros(len(FREQ_BANDS)), np.zeros(len(FREQ_BANDS))
@@ -291,7 +244,6 @@ def measure_reconstruction(images: np.ndarray, features: np.ndarray, k: int, bat
 
 recon = {k: measure_reconstruction(X_val_img, Z_val, k) for k in tqdm(RECON_K, desc="Reconstruction")}
 
-# 4) Summary table
 reconstruction_table = pd.DataFrame([
     {
         "k": k,
@@ -309,7 +261,6 @@ print(f"RECONSTRUCTION ERROR ({len(X_val_img)} VALIDATION IMAGES)")
 print("=" * 65)
 print(reconstruction_table.to_string(index=False))
 
-# 5) PSNR per class
 class_error = pd.DataFrame(
     {
         f"psnr_k{k}": [recon[k]["psnr"][y_val == c].mean() for c in range(len(CLASS_NAMES))]
@@ -321,7 +272,6 @@ class_error = pd.DataFrame(
 print("\nMean PSNR per class in dB (hardest class first):")
 print(class_error.to_string())
 
-# 6) Save tables
 for table, path, keep_index in [(reconstruction_table, reconstruction_csv, False), (class_error, class_error_csv, True)]:
     if FORCE_REGENERATE_PCA or not path.exists():
         table.to_csv(path, index=keep_index)
@@ -329,7 +279,7 @@ for table, path, keep_index in [(reconstruction_table, reconstruction_csv, False
     else:
         print(f"Skipped (already exists): {path}")
 
-# 7) Figure 10: reconstruction error
+# Figure 10
 if FORCE_REGENERATE_PCA or not reconstruction_fig_path.exists():
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     curve = reconstruction_table[reconstruction_table["k"] > 0]
@@ -367,15 +317,11 @@ else:
 
 
 # %% [Stage C - Cell 15] Visual Reconstruction Artifacts
-# =============================================================================
-# Stage C - Cell 15: Visual Reconstruction Artifacts
-# =============================================================================
-
 artifacts_fig_path = PCA_DIR / "fig11_reconstruction_artifacts.png"
 
 K_FIXED, K_90, K_95 = K_CANDIDATES.values()
 
-# 1) Median-PSNR image of each class
+# median PSNR image of each class
 def median_image_index(cls_name: str) -> int:
     class_idx = np.flatnonzero(y_val == CLASS_TO_IDX[cls_name])
     order = np.argsort(recon[K_90]["psnr"][class_idx])
@@ -390,7 +336,7 @@ print("=" * 65)
 for cls_name, i in example_idx.items():
     print(f"{cls_name:<11}: " + " | ".join(f"k={k}: {recon[k]['psnr'][i]:.1f} dB" for k in K_CANDIDATES.values()))
 
-# 2) Figure 11: original vs. reconstructed
+# Figure 11
 ERROR_MAX = 60
 if FORCE_REGENERATE_PCA or not artifacts_fig_path.exists():
     column_names = ["Original", "k = 10", *[f"k = {k}" for k in K_CANDIDATES.values()],
@@ -427,13 +373,6 @@ else:
 
 
 # %% [Stage C - Cell 16] Choosing k (Validation Split)
-# =============================================================================
-# Stage C - Cell 16: Choosing k (Validation Split)
-# -----------------------------------------------------------------------------
-#   - Proxies: RBF & linear SVM (fixed settings)
-#   - Decision rule: smallest k within MIN_PRACTICAL_GAIN of the best, for both kernels
-# =============================================================================
-
 selection_runs_csv = PCA_DIR / "k_selection_runs.csv"
 selection_csv = PCA_DIR / "k_selection.csv"
 selection_fig_path = PCA_DIR / "fig12_k_selection.png"
@@ -444,7 +383,6 @@ PROXY_MODELS = {
     "Linear": lambda: SVC(kernel="linear", C=LINEAR_SVM_C),
 }
 
-# 1) Train & score the proxies
 if FORCE_REGENERATE_PCA or not selection_runs_csv.exists():
     run_rows = []
     for seed in tqdm(ABLATION_SEEDS, desc="Training subsets"):
@@ -471,7 +409,6 @@ else:
     selection_runs = pd.read_csv(selection_runs_csv)
     print(f"Skipped (already exists): {selection_runs_csv}")
 
-# 2) Summarize results
 selection_table = selection_runs.groupby(["kernel", "k"]).agg(
     macro_f1_mean=("macro_f1", "mean"),
     macro_f1_std=("macro_f1", "std"),
@@ -483,7 +420,7 @@ best_f1 = selection_table.groupby("kernel")["macro_f1_mean"].transform("max")
 selection_table["gap_to_best"] = best_f1 - selection_table["macro_f1_mean"]
 selection_table["within_margin"] = selection_table["gap_to_best"] <= MIN_PRACTICAL_GAIN
 
-# 3) Apply decision rule
+# smallest k within 0.01 of the best Macro-F1, for both kernels
 within_both = selection_table.groupby("k")["within_margin"].all()
 SELECTED_K = int(within_both[within_both].index.min()) if within_both.any() else max(K_CANDIDATES.values())
 
@@ -493,14 +430,13 @@ print("=" * 65)
 print(selection_table.round(4).to_string(index=False))
 print(f"\nSelected k: {SELECTED_K} ({cumulative_variance[SELECTED_K - 1]:.1%} of the training variance)")
 
-# 4) Save table
 if FORCE_REGENERATE_PCA or not selection_csv.exists():
     selection_table.round(4).to_csv(selection_csv, index=False)
     print(f"Saved: {selection_csv}")
 else:
     print(f"Skipped (already exists): {selection_csv}")
 
-# 5) Figure 12: Macro-F1 per k
+# Figure 12
 if FORCE_REGENERATE_PCA or not selection_fig_path.exists():
     fig, ax = plt.subplots(figsize=(9, 5.2))
     bar_width = 0.36
@@ -528,21 +464,15 @@ else:
 
 
 # %% [Stage C - Cell 17] Save PCA Features & Config
-# =============================================================================
-# Stage C - Cell 17: Save PCA Features & Config
-# =============================================================================
-
 features_path = PCA_DIR / "pca_features.npz"
 pca_config_path = PCA_DIR / "pca_config.json"
 
-# 1) Save features
 if FORCE_REGENERATE_PCA or not features_path.exists():
     np.savez(features_path, Z_train=Z_train, Z_val=Z_val, y_train=y_train, y_val=y_val)
     print(f"Saved: {features_path}")
 else:
     print(f"Skipped (already exists): {features_path}")
 
-# 2) Save config
 pca_config = {
     "selected_k": SELECTED_K,
     "cumulative_variance_at_selected_k": float(cumulative_variance[SELECTED_K - 1]),
