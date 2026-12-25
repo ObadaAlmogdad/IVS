@@ -3,29 +3,11 @@
 SVU — MSAI | Course: WVS — Intelligent Vision Systems (S26)
 Stage B: Image Preprocessing, Justification & Ablation Study
 Dataset: EuroSAT (RGB) — 10 LULC classes, 64x64 Sentinel-2 patches
-File   : stage_b_preprocessing.py
+File   : Stage_B.py
 ===============================================================================
 """
 
-# #############################################################################
-#                                   STAGE B
-#             IMAGE PREPROCESSING, JUSTIFICATION & ABLATION STUDY
-# -----------------------------------------------------------------------------
-#   Cell 6  : Setup & Preprocessing Functions
-#   Cell 7  : Resizing: Resolution & Memory Budget
-#   Cell 8  : Contrast & Noise: Before/After Comparison
-#   Cell 9  : Color vs. Grayscale
-#   Cell 10 : Ablation Study (Validation Split)
-#   Cell 11 : Normalization, Augmentation & Saved Config
-# #############################################################################
-
 # %% [Stage B - Cell 6] Setup & Preprocessing Functions
-# =============================================================================
-# Stage B - Cell 6: Setup & Preprocessing Functions
-# -----------------------------------------------------------------------------
-#   - Run Cells 1-3 first
-# =============================================================================
-
 import time
 
 from sklearn.decomposition import PCA
@@ -36,10 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.svm import SVC
 from torchvision import transforms
 
-# -------------------------
-# Stage B Control Flags
-# -------------------------
-FORCE_REGENERATE_PREPROCESSING = False  # Set True once to regenerate the outputs
+FORCE_REGENERATE_PREPROCESSING = False
 
 IMAGE_SIZE = 64
 CLAHE_CLIP_LIMIT = 2.0
@@ -54,9 +33,6 @@ MIN_PRACTICAL_GAIN = 0.01
 PREP_DIR = ARTIFACTS_DIR / "preprocessing"
 PREP_DIR.mkdir(parents=True, exist_ok=True)
 
-# -------------------------
-# 1) Load Images
-# -------------------------
 def load_images(df: pd.DataFrame, desc: str) -> np.ndarray:
     images = np.empty((len(df), IMAGE_SIZE, IMAGE_SIZE, 3), dtype=np.uint8)
     for i, p in enumerate(tqdm(df["abs_path"], desc=desc)):
@@ -64,9 +40,6 @@ def load_images(df: pd.DataFrame, desc: str) -> np.ndarray:
             images[i] = np.asarray(im.convert("RGB"))
     return images
 
-# -------------------------
-# 2) Preprocessing Functions
-# -------------------------
 def apply_clahe(img: np.ndarray, clip_limit: float = CLAHE_CLIP_LIMIT) -> np.ndarray:
     lab = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)
     clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=CLAHE_TILE_GRID)
@@ -94,9 +67,6 @@ def apply_resize(img: np.ndarray, size: int) -> np.ndarray:
     interpolation = cv2.INTER_AREA if size < img.shape[0] else cv2.INTER_CUBIC
     return cv2.resize(img, (size, size), interpolation=interpolation)
 
-# -------------------------
-# 3) Preprocessing Variants
-# -------------------------
 BASELINE_NAME = "RGB baseline"
 VARIANTS = {
     BASELINE_NAME: lambda im: im,
@@ -113,9 +83,6 @@ VARIANTS = {
 def apply_variant(images: np.ndarray, name: str) -> np.ndarray:
     return np.stack([VARIANTS[name](im) for im in images])
 
-# -------------------------
-# 4) Load Train & Validation Splits
-# -------------------------
 X_train_raw = load_images(train_df, "Loading train images")
 X_val_raw = load_images(val_df, "Loading val images")
 y_train = train_df["label"].to_numpy()
@@ -131,13 +98,8 @@ print("Test split : NOT loaded in Stage B")
 
 
 # %% [Stage B - Cell 7] Resizing: Resolution & Memory Budget
-# =============================================================================
-# Stage B - Cell 7: Resizing: Resolution & Memory Budget
-# =============================================================================
-
 resolution_csv = PREP_DIR / "resolution_budget.csv"
 
-# 1) Cost of each input size
 resolution_rows = []
 for size in [32, 64, 128, 224]:
     n_features = size * size * 3
@@ -148,7 +110,6 @@ for size in [32, 64, 128, 224]:
         "metres_per_pixel": 640 / size,
         "adds_real_detail": "no (upsampled)" if size > 64 else "yes" if size == 64 else "no (detail lost)",
     })
-# 2) Print table
 resolution_table = pd.DataFrame(resolution_rows)
 
 print("\n" + "=" * 65)
@@ -156,7 +117,6 @@ print("RESOLUTION & MEMORY BUDGET")
 print("=" * 65)
 print(resolution_table.to_string(index=False))
 
-# 3) Save table
 if FORCE_REGENERATE_PREPROCESSING or not resolution_csv.exists():
     resolution_table.to_csv(resolution_csv, index=False)
     print(f"Saved: {resolution_csv}")
@@ -165,15 +125,11 @@ else:
 
 
 # %% [Stage B - Cell 8] Contrast & Noise: Before/After Comparison
-# =============================================================================
-# Stage B - Cell 8: Contrast & Noise: Before/After Comparison
-# =============================================================================
-
 steps_fig_path = PREP_DIR / "fig3_preprocessing_steps.png"
 clahe_fig_path = PREP_DIR / "fig4_clahe_clip_limits.png"
 image_stats_csv = PREP_DIR / "image_statistics.csv"
 
-# 1) Sample of training images
+# 100 training images per class
 STATS_PER_CLASS = 100
 rng = np.random.default_rng(SEED)
 stats_idx = np.concatenate([
@@ -181,7 +137,7 @@ stats_idx = np.concatenate([
     for c in range(len(CLASS_NAMES))
 ])
 
-# 2) Contrast, noise & edge measurements
+# measured on the L channel
 def measure_image(img: np.ndarray):
     light = cv2.cvtColor(img, cv2.COLOR_RGB2LAB)[:, :, 0].astype(np.float32)
     kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
@@ -191,7 +147,6 @@ def measure_image(img: np.ndarray):
     gy = cv2.Sobel(light, cv2.CV_32F, 0, 1, ksize=3)
     return light.std(), noise, np.sqrt(gx**2 + gy**2).mean()
 
-# 3) Preprocessing steps
 STATS_VARIANTS = {
     "Original": lambda im: im,
     "Histogram equalization": apply_hist_eq,
@@ -203,7 +158,6 @@ STATS_VARIANTS = {
     "Bilateral": apply_bilateral,
 }
 
-# 4) Average over the sample
 stats_rows = []
 for name, fn in STATS_VARIANTS.items():
     contrast, noise, edges = np.mean([measure_image(fn(X_train_raw[i])) for i in stats_idx], axis=0)
@@ -218,14 +172,12 @@ print(f"IMAGE STATISTICS ({len(stats_idx)} TRAINING IMAGES)")
 print("=" * 65)
 print(image_stats.to_string(index=False))
 
-# 5) Save table
 if FORCE_REGENERATE_PREPROCESSING or not image_stats_csv.exists():
     image_stats.to_csv(image_stats_csv, index=False)
     print(f"Saved: {image_stats_csv}")
 else:
     print(f"Skipped (already exists): {image_stats_csv}")
 
-# 6) Plot helper
 def plot_image_grid(row_names, columns, title, save_path):
     fig, axes = plt.subplots(
         len(row_names), len(columns), figsize=(1.75 * len(columns), 1.85 * len(row_names) + 0.8)
@@ -251,7 +203,7 @@ def plot_image_grid(row_names, columns, title, save_path):
 
 FIGURE_CLASSES = ["Forest", "Highway", "Industrial", "River", "SeaLake"]
 
-# 7) Figure 3: all preprocessing steps
+# Figure 3
 if FORCE_REGENERATE_PREPROCESSING or not steps_fig_path.exists():
     plot_image_grid(
         FIGURE_CLASSES,
@@ -271,7 +223,7 @@ if FORCE_REGENERATE_PREPROCESSING or not steps_fig_path.exists():
 else:
     print(f"Skipped (already exists): {steps_fig_path}")
 
-# 8) Figure 4: CLAHE clip limit
+# Figure 4
 if FORCE_REGENERATE_PREPROCESSING or not clahe_fig_path.exists():
     plot_image_grid(
         FIGURE_CLASSES,
@@ -289,13 +241,8 @@ else:
 
 
 # %% [Stage B - Cell 9] Color vs. Grayscale
-# =============================================================================
-# Stage B - Cell 9: Color vs. Grayscale
-# =============================================================================
-
 color_fig_path = PREP_DIR / "fig5_class_mean_colors.png"
 
-# 1) Mean color per image
 train_channel_means = X_train_raw.reshape(len(X_train_raw), -1, 3).mean(axis=1)
 train_gray_means = train_channel_means @ np.array([0.299, 0.587, 0.114])
 chroma = {
@@ -304,21 +251,20 @@ chroma = {
     "B - G": train_channel_means[:, 2] - train_channel_means[:, 1],
 }
 
-# 2) ANOVA F-ratio
+# between-class / within-class variance
 def anova_f_ratio(values: np.ndarray, labels: np.ndarray) -> float:
     groups = [values[labels == c] for c in np.unique(labels)]
     between = sum(len(g) * (g.mean() - values.mean()) ** 2 for g in groups) / (len(groups) - 1)
     within = sum(((g - g.mean()) ** 2).sum() for g in groups) / (len(values) - len(groups))
     return between / within
 
-# 3) Print scores
 print("\n" + "=" * 65)
 print("CLASS SEPARABILITY OF SIMPLE IMAGE MEANS (TRAIN ONLY)")
 print("=" * 65)
 for name, values in chroma.items():
     print(f"{name:<11}: F-ratio = {anova_f_ratio(values, y_train):.0f}")
 
-# 4) Figure 5: mean color per class
+# Figure 5
 if FORCE_REGENERATE_PREPROCESSING or not color_fig_path.exists():
     fig, ax = plt.subplots(figsize=(8, 5.6))
     palette = sns.color_palette("tab10", len(CLASS_NAMES))
@@ -344,21 +290,10 @@ else:
 
 
 # %% [Stage B - Cell 10] Ablation Study (Validation Split)
-# =============================================================================
-# Stage B - Cell 10: Ablation Study (Validation Split)
-# -----------------------------------------------------------------------------
-#   - Proxy: StandardScaler -> PCA -> RBF SVM (fixed settings)
-#   - Decision rule: a variant replaces RGB only if it
-#       (1) wins on all three training subsets,
-#       (2) has mean gain > std of the gains, and
-#       (3) has mean gain >= MIN_PRACTICAL_GAIN
-# =============================================================================
-
 ablation_csv = PREP_DIR / "ablation_results.csv"
 ablation_runs_csv = PREP_DIR / "ablation_runs.csv"
 ablation_fig_path = PREP_DIR / "fig6_preprocessing_ablation.png"
 
-# 1) Train & score the proxy
 def score_variant(X_tr: np.ndarray, X_va: np.ndarray, subset_idx: np.ndarray, seed: int) -> dict:
     model = make_pipeline(
         StandardScaler(copy=False),
@@ -376,7 +311,6 @@ def score_variant(X_tr: np.ndarray, X_va: np.ndarray, subset_idx: np.ndarray, se
         "fit_seconds": fit_seconds,
     }
 
-# 2) Run all variants
 if FORCE_REGENERATE_PREPROCESSING or not ablation_runs_csv.exists():
     subsets = {}
     for seed in ABLATION_SEEDS:
@@ -396,7 +330,7 @@ else:
     ablation_runs = pd.read_csv(ablation_runs_csv)
     print(f"Skipped (already exists): {ablation_runs_csv}")
 
-# 3) Summarize results
+# RGB stays unless a variant wins on all seeds, with gain > std and >= 0.01
 f1_by_seed = ablation_runs.pivot(index="variant", columns="seed", values="macro_f1").loc[list(VARIANTS)]
 gains = f1_by_seed - f1_by_seed.loc[BASELINE_NAME]
 metric_means = ablation_runs.groupby("variant")[["weighted_f1", "accuracy", "fit_seconds"]].mean()
@@ -413,7 +347,6 @@ ablation_table["accepted"] = (
     & (ablation_table["gain_mean"] >= MIN_PRACTICAL_GAIN)
 )
 
-# 4) Apply decision rule
 accepted = ablation_table[ablation_table["accepted"]]
 SELECTED_VARIANT = accepted["macro_f1_mean"].idxmax() if len(accepted) else BASELINE_NAME
 
@@ -423,14 +356,13 @@ print("=" * 65)
 print(ablation_table.round(4).to_string())
 print(f"\nSelected preprocessing: {SELECTED_VARIANT}")
 
-# 5) Save table
 if FORCE_REGENERATE_PREPROCESSING or not ablation_csv.exists():
     ablation_table.round(4).to_csv(ablation_csv)
     print(f"Saved: {ablation_csv}")
 else:
     print(f"Skipped (already exists): {ablation_csv}")
 
-# 6) Figure 6: ablation results
+# Figure 6
 if FORCE_REGENERATE_PREPROCESSING or not ablation_fig_path.exists():
     plot_df = ablation_table.sort_values("macro_f1_mean")
     fig, ax = plt.subplots(figsize=(9, 5.2))
@@ -457,14 +389,10 @@ else:
 
 
 # %% [Stage B - Cell 11] Normalization, Augmentation & Saved Config
-# =============================================================================
-# Stage B - Cell 11: Normalization, Augmentation & Saved Config
-# =============================================================================
-
 config_path = PREP_DIR / "preprocessing_config.json"
 augment_fig_path = PREP_DIR / "fig7_augmentation_examples.png"
 
-# 1) Channel mean & std (train only)
+# train split only
 X_train_prep = apply_variant(X_train_raw, SELECTED_VARIANT)
 if X_train_prep.ndim == 3:
     X_train_prep = X_train_prep[..., None]
@@ -479,7 +407,6 @@ print("=" * 65)
 print(f"Mean: {[round(v, 4) for v in channel_mean]}")
 print(f"Std : {[round(v, 4) for v in channel_std]}")
 
-# 2) CNN transforms
 class SelectedPreprocessing:
     def __call__(self, img: Image.Image) -> Image.Image:
         return Image.fromarray(VARIANTS[SELECTED_VARIANT](np.asarray(img.convert("RGB"))))
@@ -501,7 +428,7 @@ to_normalized_tensor = transforms.Compose([
 train_transform = transforms.Compose([SelectedPreprocessing(), augmentation, to_normalized_tensor])
 eval_transform = transforms.Compose([SelectedPreprocessing(), to_normalized_tensor])
 
-# 3) Figure 7: augmentation examples
+# Figure 7
 if FORCE_REGENERATE_PREPROCESSING or not augment_fig_path.exists():
     torch.manual_seed(SEED)
     n_aug = 6
@@ -526,7 +453,6 @@ if FORCE_REGENERATE_PREPROCESSING or not augment_fig_path.exists():
 else:
     print(f"Skipped (already exists): {augment_fig_path}")
 
-# 4) Save config
 preprocessing_config = {
     "selected_variant": SELECTED_VARIANT,
     "image_size": 32 if SELECTED_VARIANT == "Resize 32x32" else IMAGE_SIZE,
